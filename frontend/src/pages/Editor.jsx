@@ -5,23 +5,17 @@ import { api, PRINT_CHARGE } from '../api'
 import { useCart } from '../App'
 import ShirtMockup from '../components/ShirtMockup'
 
-// Printable zones, positioned in the 420x480 mockup coordinate space (1px = 1 SVG unit).
-// Each zone belongs to a shirt side (front/back).
-const ZONES = [
-  // front
-  { id: 'f-main', side: 'front', label: 'Front', left: 115, top: 150, width: 190, height: 225 },
-  { id: 'f-collar', side: 'front', label: 'Below collar', left: 165, top: 100, width: 90, height: 42 },
-  { id: 'f-sleeveL', side: 'front', label: 'Left sleeve', left: 38, top: 128, width: 56, height: 64 },
-  { id: 'f-sleeveR', side: 'front', label: 'Right sleeve', left: 326, top: 128, width: 56, height: 64 },
-  // back
-  { id: 'b-main', side: 'back', label: 'Back', left: 115, top: 128, width: 190, height: 250 },
-  { id: 'b-nape', side: 'back', label: 'Upper back', left: 150, top: 92, width: 120, height: 40 },
-  { id: 'b-sleeveL', side: 'back', label: 'Left sleeve', left: 38, top: 128, width: 56, height: 64 },
-  { id: 'b-sleeveR', side: 'back', label: 'Right sleeve', left: 326, top: 128, width: 56, height: 64 },
-]
+// One big drawing surface per side, covering the whole garment (sleeves included),
+// positioned in the 420x480 mockup coordinate space (1px = 1 SVG unit).
+const SURFACE = { left: 0, top: 48, width: 420, height: 410 }
+
+// "Safe print" guide: the central area a print partner can reliably reproduce.
+const SAFE = {
+  front: { left: 115, top: 150, width: 190, height: 225 },
+  back: { left: 115, top: 130, width: 190, height: 250 },
+}
 
 const SIDES = ['front', 'back']
-const zonesForSide = (side) => ZONES.filter((z) => z.side === side)
 
 // Web-safe fonts + Google Fonts loaded in index.html
 const FONTS = [
@@ -38,25 +32,21 @@ const FONTS = [
   'Permanent Marker',
 ]
 
-// Smaller zones get proportionally smaller default artwork so it fits.
-const zoneScale = (canvas) => Math.min(1, Math.max(0.35, canvas.getHeight() / 150))
-
 export default function Editor() {
   const { productId } = useParams()
   const navigate = useNavigate()
   const cart = useCart()
 
   const stageRef = useRef(null)
-  const canvasElsRef = useRef({})   // zoneId -> <canvas> element
-  const canvasesRef = useRef({})    // zoneId -> fabric.Canvas
-  const historyRef = useRef({})     // zoneId -> { stack, index, restoring }
+  const canvasElsRef = useRef({})   // side -> <canvas> element
+  const canvasesRef = useRef({})    // side -> fabric.Canvas
+  const historyRef = useRef({})     // side -> { stack, index, restoring }
   const fileInputRef = useRef(null)
 
   const [product, setProduct] = useState(null)
   const [color, setColor] = useState('#ffffff')
   const [size, setSize] = useState('')
   const [activeSide, setActiveSide] = useState('front')
-  const [activeZone, setActiveZone] = useState('f-main')
   const [font, setFont] = useState(FONTS[0])
   const [textColor, setTextColor] = useState('#1a1a1a')
   const [fontSize, setFontSize] = useState(28)
@@ -67,7 +57,7 @@ export default function Editor() {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState('')
 
-  const activeCanvas = () => canvasesRef.current[activeZone]
+  const activeCanvas = () => canvasesRef.current[activeSide]
 
   useEffect(() => {
     api.getProduct(productId).then((p) => {
@@ -77,20 +67,20 @@ export default function Editor() {
     }).catch((e) => setMessage(e.message))
   }, [productId])
 
-  // The zone <canvas> elements only exist once the product has loaded (early
+  // The side <canvas> elements only exist once the product has loaded (early
   // return below), so fabric must initialize after that render, not on mount.
   const ready = !!product
   useEffect(() => {
     if (!ready) return
 
-    ZONES.forEach((z) => {
-      const canvas = new fabric.Canvas(canvasElsRef.current[z.id], {
-        width: z.width,
-        height: z.height,
+    SIDES.forEach((side) => {
+      const canvas = new fabric.Canvas(canvasElsRef.current[side], {
+        width: SURFACE.width,
+        height: SURFACE.height,
         backgroundColor: 'transparent',
         preserveObjectStacking: true,
       })
-      canvasesRef.current[z.id] = canvas
+      canvasesRef.current[side] = canvas
 
       // keep the toolbar in sync with whichever object gets selected
       const sync = () => {
@@ -114,9 +104,9 @@ export default function Editor() {
       canvas.on('selection:created', sync)
       canvas.on('selection:updated', sync)
 
-      // ----- per-zone undo/redo history -----
+      // ----- per-side undo/redo history -----
       const h = { stack: [JSON.stringify(canvas.toJSON())], index: 0, restoring: false }
-      historyRef.current[z.id] = h
+      historyRef.current[side] = h
       const record = () => {
         if (h.restoring) return
         const s = JSON.stringify(canvas.toJSON())
@@ -160,34 +150,15 @@ export default function Editor() {
     }
   }, [ready])
 
-  // Only the active zone is interactive; others are shown but click-through
-  // selects them instead of editing.
-  useEffect(() => {
-    if (!ready) return
-    ZONES.forEach((z) => {
-      const c = canvasesRef.current[z.id]
-      if (!c) return
-      const on = z.id === activeZone
-      c.selection = on
-      c.skipTargetFind = !on
-      c.isDrawingMode = false
-      if (c.wrapperEl) c.wrapperEl.style.pointerEvents = on ? 'auto' : 'none'
-      if (!on) c.discardActiveObject()
-      c.requestRenderAll()
-    })
-    setDrawing(false)
-  }, [activeZone, activeSide, ready])
-
   const switchSide = (side) => {
     if (side === activeSide) return
     setDrawingMode(false)
     setActiveSide(side)
-    setActiveZone(`${side === 'front' ? 'f' : 'b'}-main`)
   }
 
   const restoreHistory = (delta) => {
     const canvas = activeCanvas()
-    const h = historyRef.current[activeZone]
+    const h = historyRef.current[activeSide]
     if (!canvas || !h) return
     const target = h.index + delta
     if (target < 0 || target >= h.stack.length) return
@@ -202,7 +173,7 @@ export default function Editor() {
   const undo = () => restoreHistory(-1)
   const redo = () => restoreHistory(1)
   // The keydown listener is registered once; route through refs to reach the
-  // handlers that close over the current active zone.
+  // handlers that close over the current active side.
   const activeCanvasRef = useRef(activeCanvas)
   const undoRef = useRef(undo)
   const redoRef = useRef(redo)
@@ -222,8 +193,15 @@ export default function Editor() {
       const w = canvas.getWidth()
       const h = canvas.getHeight()
       fabric.Image.fromURL(url, (img) => {
-        const scale = Math.min(w / img.width, h / img.height, 1) * 0.8
-        img.set({ scaleX: scale, scaleY: scale, left: w / 2, top: h / 2, originX: 'center', originY: 'center' })
+        // fit inside the safe-print guide so uploads land in the printable area
+        const safe = SAFE[activeSide]
+        const scale = Math.min(safe.width / img.width, safe.height / img.height, 1) * 0.9
+        img.set({
+          scaleX: scale, scaleY: scale,
+          left: safe.left - SURFACE.left + safe.width / 2,
+          top: safe.top - SURFACE.top + safe.height / 2,
+          originX: 'center', originY: 'center',
+        })
         canvas.add(img)
         canvas.setActiveObject(img)
         canvas.renderAll()
@@ -242,6 +220,16 @@ export default function Editor() {
       await document.fonts.load(`16px "${family}"`)
     } catch { /* web-safe fonts resolve instantly; ignore load failures */ }
     fn()
+  }
+
+  // Drop new objects in the middle of the safe-print guide.
+  const safeCenter = () => {
+    const safe = SAFE[activeSide]
+    return {
+      left: safe.left - SURFACE.left + safe.width / 2,
+      top: safe.top - SURFACE.top + safe.height / 2,
+      originX: 'center', originY: 'center',
+    }
   }
 
   const setDrawingMode = (on) => {
@@ -272,11 +260,10 @@ export default function Editor() {
   const addText = () => {
     setDrawingMode(false)
     const canvas = activeCanvas()
-    const s = zoneScale(canvas)
     withFontLoaded(font, () => {
       const text = new fabric.IText('Your text', {
-        left: canvas.getWidth() / 2, top: canvas.getHeight() / 2, originX: 'center', originY: 'center',
-        fontFamily: font, fontSize: Math.max(9, Math.round(fontSize * s)),
+        ...safeCenter(),
+        fontFamily: font, fontSize,
         fill: textColor,
         fontWeight: styles.bold ? 'bold' : 'normal',
         fontStyle: styles.italic ? 'italic' : 'normal',
@@ -312,35 +299,33 @@ export default function Editor() {
   const addShape = (kind) => {
     setDrawingMode(false)
     const canvas = activeCanvas()
-    const s = zoneScale(canvas)
-    const sw = Math.max(1, Math.round(3 * s))
-    const center = { left: canvas.getWidth() / 2, top: canvas.getHeight() / 2, originX: 'center', originY: 'center' }
-    const outlined = { ...center, fill: 'transparent', stroke: textColor, strokeWidth: sw }
+    const center = safeCenter()
+    const outlined = { ...center, fill: 'transparent', stroke: textColor, strokeWidth: 3 }
     let obj
     switch (kind) {
       case 'line':
-        obj = new fabric.Line([0, 0, 80 * s, 0], { ...center, stroke: textColor, strokeWidth: sw })
+        obj = new fabric.Line([0, 0, 80, 0], { ...center, stroke: textColor, strokeWidth: 3 })
         break
       case 'circle':
-        obj = new fabric.Circle({ ...center, fill: textColor, radius: 32 * s })
+        obj = new fabric.Circle({ ...center, fill: textColor, radius: 32 })
         break
       case 'circle-outline':
-        obj = new fabric.Circle({ ...outlined, radius: 32 * s })
+        obj = new fabric.Circle({ ...outlined, radius: 32 })
         break
       case 'box':
-        obj = new fabric.Rect({ ...center, fill: textColor, width: 64 * s, height: 64 * s })
+        obj = new fabric.Rect({ ...center, fill: textColor, width: 64, height: 64 })
         break
       case 'box-outline':
-        obj = new fabric.Rect({ ...outlined, width: 64 * s, height: 64 * s })
+        obj = new fabric.Rect({ ...outlined, width: 64, height: 64 })
         break
       case 'triangle':
-        obj = new fabric.Triangle({ ...center, fill: textColor, width: 64 * s, height: 56 * s })
+        obj = new fabric.Triangle({ ...center, fill: textColor, width: 64, height: 56 })
         break
       case 'star':
-        obj = new fabric.Polygon(starPoints(34 * s, 14 * s), { ...center, fill: textColor })
+        obj = new fabric.Polygon(starPoints(34, 14), { ...center, fill: textColor })
         break
       case 'heart':
-        obj = new fabric.Path(HEART_PATH, { ...center, fill: textColor, scaleX: s, scaleY: s })
+        obj = new fabric.Path(HEART_PATH, { ...center, fill: textColor })
         break
       default:
         return
@@ -377,7 +362,7 @@ export default function Editor() {
   }
 
   const changeFontSize = (value) => {
-    const clamped = Math.min(72, Math.max(10, value))
+    const clamped = Math.min(120, Math.max(10, value))
     setFontSize(clamped)
     applyToTexts((o) => o.set('fontSize', clamped))
   }
@@ -389,11 +374,10 @@ export default function Editor() {
     canvas.renderAll()
   }
 
-  const zoneHasContent = (id) => {
-    const c = canvasesRef.current[id]
+  const sideHasContent = (side) => {
+    const c = canvasesRef.current[side]
     return !!c && c.getObjects().length > 0
   }
-  const sideHasContent = (side) => zonesForSide(side).some((z) => zoneHasContent(z.id))
 
   // Composite each shirt side that has artwork into one side-by-side preview PNG.
   const buildPreview = async () => {
@@ -420,14 +404,11 @@ export default function Editor() {
       const svgUrl = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(new XMLSerializer().serializeToString(svg))
       ctx.drawImage(await loadImg(svgUrl), ox, 0, PW * M, PH * M)
 
-      for (const z of zonesForSide(side)) {
-        const c = canvasesRef.current[z.id]
-        if (!c || c.getObjects().length === 0) continue
-        c.discardActiveObject()
-        c.renderAll()
-        const zi = await loadImg(c.toDataURL({ format: 'png', multiplier: M }))
-        ctx.drawImage(zi, ox + z.left * M, z.top * M, z.width * M, z.height * M)
-      }
+      const c = canvasesRef.current[side]
+      c.discardActiveObject()
+      c.renderAll()
+      const ci = await loadImg(c.toDataURL({ format: 'png', multiplier: M }))
+      ctx.drawImage(ci, ox + SURFACE.left * M, SURFACE.top * M, SURFACE.width * M, SURFACE.height * M)
     }
     return out.toDataURL('image/png')
   }
@@ -437,9 +418,9 @@ export default function Editor() {
     setMessage('')
     try {
       const combined = {}
-      ZONES.forEach((z) => {
-        const c = canvasesRef.current[z.id]
-        if (c && c.getObjects().length) combined[z.id] = c.toJSON()
+      SIDES.forEach((side) => {
+        const c = canvasesRef.current[side]
+        if (c && c.getObjects().length) combined[side] = c.toJSON()
       })
       const hasDesign = Object.keys(combined).length > 0
 
@@ -475,8 +456,6 @@ export default function Editor() {
 
   if (!product) return <div className="page">{message ? <p className="error">{message}</p> : 'Loading…'}</div>
 
-  const activeLabel = ZONES.find((z) => z.id === activeZone)?.label
-
   return (
     <div className="page editor">
       <div className="editor-stage">
@@ -493,21 +472,23 @@ export default function Editor() {
             <div key={side} data-side={side} className="side"
               style={{ display: side === activeSide ? 'block' : 'none' }}>
               <ShirtMockup color={color} style={product.style} side={side} width={420} />
-              {zonesForSide(side).map((z) => (
-                <div
-                  key={z.id}
-                  className={`zone ${z.id === activeZone ? 'active' : ''}`}
-                  style={{ left: z.left, top: z.top, width: z.width, height: z.height }}
-                  onMouseDown={() => z.id !== activeZone && setActiveZone(z.id)}
-                >
-                  <canvas ref={(el) => { canvasElsRef.current[z.id] = el }} />
-                </div>
-              ))}
+              <div className="safe-guide" style={{
+                left: SAFE[side].left, top: SAFE[side].top,
+                width: SAFE[side].width, height: SAFE[side].height,
+              }}>
+                <span>safe print area</span>
+              </div>
+              <div className="print-surface" style={{
+                left: SURFACE.left, top: SURFACE.top, width: SURFACE.width, height: SURFACE.height,
+              }}>
+                <canvas ref={(el) => { canvasElsRef.current[side] = el }} />
+              </div>
             </div>
           ))}
         </div>
         <p className="muted small">
-          Editing <strong>{activeLabel}</strong> on the <strong>{activeSide}</strong> — click another dashed zone or a Placement button to switch.
+          Draw anywhere on the <strong>{activeSide}</strong>. Keep important art inside the dashed
+          <strong> safe print area</strong> — parts outside it may not print on the finished tee.
         </p>
       </div>
 
@@ -527,16 +508,6 @@ export default function Editor() {
         <div className="sizes">
           {product.sizes.map((s) => (
             <button key={s} className={`chip ${s === size ? 'active' : ''}`} onClick={() => setSize(s)}>{s}</button>
-          ))}
-        </div>
-
-        <label>Placement ({activeSide})</label>
-        <div className="sizes">
-          {zonesForSide(activeSide).map((z) => (
-            <button key={z.id} className={`chip ${z.id === activeZone ? 'active' : ''}`}
-              onClick={() => setActiveZone(z.id)}>
-              {z.label}{zoneHasContent(z.id) ? ' •' : ''}
-            </button>
           ))}
         </div>
 
@@ -606,7 +577,7 @@ export default function Editor() {
         <input ref={fileInputRef} type="file" accept="image/png,image/jpeg,image/webp" hidden onChange={handleUpload} />
 
         <div className="price-line">
-          <span>Shirt ₹{product.base_price} + print ₹{PRINT_CHARGE} (if designed, any placement)</span>
+          <span>Shirt ₹{product.base_price} + print ₹{PRINT_CHARGE} (if designed, front &amp; back included)</span>
         </div>
         {message && <p className="error">{message}</p>}
         <button className="btn primary big" onClick={addToCart} disabled={busy || !size}>

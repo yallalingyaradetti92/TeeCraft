@@ -65,18 +65,24 @@ body {
 .side-toggle { display: flex; gap: 8px; margin-bottom: 14px; }
 .mockup-wrap { position: relative; width: 420px; }
 .side { position: relative; width: 420px; }
-.zone {
+
+/* Full-shirt drawing surface (one per side) */
+.print-surface { position: absolute; }
+.print-surface .canvas-container { position: absolute !important; left: 0; top: 0; }
+
+/* Dashed guide marking the reliably-printable area; visual only */
+.safe-guide {
   position: absolute;
-  outline: 1px dashed rgba(0, 0, 0, 0.28);
-  outline-offset: 0;
-  cursor: pointer;
+  border: 1.5px dashed #d4552e88;
+  border-radius: 4px;
+  pointer-events: none;
+  z-index: 5;
 }
-.zone.active {
-  outline: 2px dashed #d4552e;
-  cursor: default;
+.safe-guide span {
+  position: absolute; top: -9px; left: 8px;
+  background: #f6f5f2; padding: 0 5px;
+  font-size: 10px; letter-spacing: 0.3px; color: #d4552e; font-weight: 600;
 }
-/* fabric wraps each canvas in .canvas-container; keep it flush to the zone box */
-.zone .canvas-container { position: absolute !important; left: 0; top: 0; }
 .editor-panel {
   width: 320px; background: #fff; border: 1px solid #e6e2da;
   border-radius: 14px; padding: 22px;
